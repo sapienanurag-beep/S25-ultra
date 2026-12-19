@@ -13,6 +13,11 @@ import javax.microedition.khronos.opengles.GL10
 class LumaRenderer(private val onReady: (SurfaceTexture) -> Unit) : GLSurfaceView.Renderer {
     private var textureId = 0; private var program = 0; private var surfaceTexture: SurfaceTexture? = null
     @Volatile private var profile = LumaProfile.NATURAL
+    @Volatile private var viewAspect = 1f
+    @Volatile private var sourceAspect = 9f / 16f
+    fun setSourceSize(width: Int, height: Int, sensorOrientation: Int) {
+        sourceAspect = if (sensorOrientation % 180 == 90) height.toFloat() / width else width.toFloat() / height
+    }
     private lateinit var vertices: FloatBuffer; private lateinit var coords: FloatBuffer
     private val matrix = FloatArray(16)
     fun setProfile(value: LumaProfile) { profile = value }
@@ -28,7 +33,10 @@ class LumaRenderer(private val onReady: (SurfaceTexture) -> Unit) : GLSurfaceVie
         program = link(VS, FS)
         surfaceTexture = SurfaceTexture(textureId).also { st -> st.setOnFrameAvailableListener { }; onReady(st) }
     }
-    override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) { GLES20.glViewport(0, 0, width, height) }
+    override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
+        GLES20.glViewport(0, 0, width, height)
+        viewAspect = width.toFloat() / height.coerceAtLeast(1)
+    }
     override fun onDrawFrame(gl: GL10?) {
         val st = surfaceTexture ?: return
         try { st.updateTexImage(); st.getTransformMatrix(matrix) } catch (_: Exception) { return }
@@ -42,6 +50,8 @@ class LumaRenderer(private val onReady: (SurfaceTexture) -> Unit) : GLSurfaceVie
         GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uSat"), profile.saturation)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uContrast"), profile.contrast)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uWarmth"), profile.warmth)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uViewAspect"), viewAspect)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uSourceAspect"), sourceAspect)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0); GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
     }
@@ -57,6 +67,6 @@ class LumaRenderer(private val onReady: (SurfaceTexture) -> Unit) : GLSurfaceVie
     companion object {
         private const val VS = """attribute vec4 aPosition; attribute vec2 aTexCoord; uniform mat4 uMatrix; varying vec2 vUv; void main(){ gl_Position=aPosition; vUv=(uMatrix*vec4(aTexCoord,0.0,1.0)).xy; }"""
         private const val FS = """#extension GL_OES_EGL_image_external : require
-precision mediump float; uniform samplerExternalOES uImage; uniform float uSat, uContrast, uWarmth; varying vec2 vUv; void main(){ vec3 c=texture2D(uImage,vUv).rgb; c=min(c,vec3(.82)+max(c-vec3(.82),vec3(0.0))*.72); c=(c-.5)*uContrast+.5; float y=dot(c,vec3(.2126,.7152,.0722)); c=y+(c-y)*uSat; c.r+=uWarmth; c.b-=uWarmth; gl_FragColor=vec4(clamp(c,0.0,1.0),1.0); }"""
+precision mediump float; uniform samplerExternalOES uImage; uniform float uSat, uContrast, uWarmth, uViewAspect, uSourceAspect; varying vec2 vUv; void main(){ vec2 uv=vec2(vUv.y,1.0-vUv.x); if(uSourceAspect>uViewAspect){ float k=uViewAspect/uSourceAspect; uv.x=(uv.x-0.5)*k+0.5; } else { float k=uSourceAspect/uViewAspect; uv.y=(uv.y-0.5)*k+0.5; } vec3 c=texture2D(uImage,uv).rgb; c=min(c,vec3(.82)+max(c-vec3(.82),vec3(0.0))*.72); c=(c-.5)*uContrast+.5; float y=dot(c,vec3(.2126,.7152,.0722)); c=y+(c-y)*uSat; c.r+=uWarmth; c.b-=uWarmth; gl_FragColor=vec4(clamp(c,0.0,1.0),1.0); }"""
     }
 }
