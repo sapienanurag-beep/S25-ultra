@@ -10,6 +10,8 @@ import android.hardware.camera2.*
 import android.media.ImageReader
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
 import android.provider.MediaStore
 import android.view.Gravity
 import android.view.Surface
@@ -31,11 +33,15 @@ class MainActivity : Activity() {
     private var previewSurface: Surface? = null
     private var profile = LumaProfile.NATURAL
     private var pendingTexture: SurfaceTexture? = null
+    private var cameraThread: HandlerThread? = null
+    private var cameraHandler: Handler? = null
+    @Volatile private var cameraReady = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.statusBarColor = 0xff000000.toInt()
         window.navigationBarColor = 0xff000000.toInt()
+        cameraThread = HandlerThread("LUMA-Camera").also { it.start(); cameraHandler = Handler(it.looper) }
         makeUi()
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) gl.onResume()
         else requestPermissions(arrayOf(Manifest.permission.CAMERA), 7)
@@ -114,7 +120,7 @@ class MainActivity : Activity() {
                             save(rendered); bitmap.recycle(); rendered.recycle()
                         }
                     }
-                }, null)
+                }, cameraHandler)
             }
             manager.openCamera(id, object : CameraDevice.StateCallback() {
                 override fun onOpened(d: CameraDevice) {
@@ -123,6 +129,8 @@ class MainActivity : Activity() {
                     d.createCaptureSession(targets, object : CameraCaptureSession.StateCallback() {
                         override fun onConfigured(s: CameraCaptureSession) {
                             session = s
+                            cameraReady = true
+                            runOnUiThread { shot.isEnabled = true; message.text = "NATURAL · LIVE COLOUR" }
                             val req = d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                                 addTarget(previewSurface!!)
                                 set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
@@ -130,21 +138,22 @@ class MainActivity : Activity() {
                                 set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
                                 set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
                             }
-                            s.setRepeatingRequest(req.build(), null, null)
+                            s.setRepeatingRequest(req.build(), null, cameraHandler)
                         }
                         override fun onConfigureFailed(s: CameraCaptureSession) { toast("Preview setup failed") }
                     }, null)
                 }
                 override fun onDisconnected(d: CameraDevice) { d.close(); camera = null }
                 override fun onError(d: CameraDevice, error: Int) { d.close(); camera = null; toast("Camera error $error") }
-            }, null)
+            }, cameraHandler)
         } catch (e: Exception) { toast("Camera setup: ${e.message}") }
     }
 
     private fun capture() {
-        val d = camera ?: return
-        val s = session ?: return
-        val r = reader ?: return
+        val d = camera
+        val s = session
+        val r = reader
+        if (!cameraReady || d == null || s == null || r == null) { toast("Camera is not ready yet"); return }
         shot.isEnabled = false
         try {
             val req = d.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
@@ -163,7 +172,7 @@ class MainActivity : Activity() {
                 override fun onCaptureFailed(s: CameraCaptureSession, r: CaptureRequest, failure: CaptureFailure) {
                     runOnUiThread { shot.isEnabled = true; toast("Capture failed") }
                 }
-            }, null)
+            }, cameraHandler)
         } catch (e: Exception) { shot.isEnabled = true; toast("Capture: ${e.message}") }
     }
 
@@ -198,8 +207,15 @@ class MainActivity : Activity() {
     }
     override fun onPause() {
         if (::gl.isInitialized) gl.onPause()
+        cameraReady = false
         try { session?.close(); camera?.close(); reader?.close(); previewSurface?.release() } catch (_: Exception) {}
         session = null; camera = null; reader = null; previewSurface = null
         super.onPause()
+    }
+
+    override fun onDestroy() {
+        cameraThread?.quitSafely()
+        cameraThread = null; cameraHandler = null
+        super.onDestroy()
     }
 }
