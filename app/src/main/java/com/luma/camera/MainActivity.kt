@@ -108,6 +108,7 @@ class MainActivity : Activity() {
             val preview = map.getOutputSizes(SurfaceTexture::class.java).filter { it.width <= 1920 }.maxBy { it.width.toLong()*it.height }
             val jpeg = map.getOutputSizes(android.graphics.ImageFormat.JPEG).filter { it.width <= 4000 }.maxBy { it.width.toLong()*it.height }
             texture.setDefaultBufferSize(preview.width, preview.height)
+            renderer.setSourceSize(preview.width, preview.height, chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90)
             previewSurface = Surface(texture)
             reader = ImageReader.newInstance(jpeg.width, jpeg.height, android.graphics.ImageFormat.JPEG, 2).also { r ->
                 r.setOnImageAvailableListener({ source ->
